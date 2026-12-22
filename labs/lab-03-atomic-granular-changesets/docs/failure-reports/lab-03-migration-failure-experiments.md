@@ -26,7 +26,20 @@ Experiments 1–3 build on each other and must be run in order. Experiment 4 is 
 
 ## Reproduction Setup
 
-Start PostgreSQL as described in the [README](../../README.md#1-configure-and-start-postgresql). Then run this from the repository root, once per terminal:
+Start PostgreSQL as described in the [README](../../README.md#1-configure-and-start-postgresql). Then choose one of two modes. The experiment commands are the same in both; only the database names differ.
+
+| | Mode A — Isolated replay (recommended) | Mode B — Integrated reproduction |
+|---|---|---|
+| **Use it to** | Repeat the experiments safely | Build the complete lab state from scratch |
+| **Environment** | Any, including one with the completed databases | Fresh only: neither database may exist yet |
+| **Experiments 1–3** | `lab03_failure_replay` | `lab03_failure_db` |
+| **Experiment 4** | `lab03_contract_replay` | `lab03_contract_db` |
+| **Tests and verifier** | Do not check these names; use the checks in each experiment | Check these names |
+| **Afterwards** | Disposable; see [Cleanup](#cleanup-after-an-isolated-replay) | Keep the databases |
+
+### Mode A — Isolated replay
+
+Run this from the repository root, once per terminal:
 
 ```powershell
 $LabPath    = ".\labs\lab-03-atomic-granular-changesets"
@@ -53,11 +66,36 @@ function Invoke-LabSql {
 }
 ```
 
-The replay names leave the recorded databases unchanged. On a new environment, use `lab03_failure_db` and `lab03_contract_db` instead: the lab's tests and verifier expect those names.
+These names leave the recorded databases unchanged. If the tests or the verifier pass after a Mode A replay, that result describes the recorded databases, not the replay.
+
+### Mode B — Integrated reproduction
+
+> **Warning:** Never use Mode B on the completed lab databases. Experiments 2 and 3 change customer data, so they would alter the recorded state. Repeating Mode B requires a deliberate decision to delete and recreate both databases first.
+
+Run the Mode A block above, then change the two names in the same terminal:
+
+```powershell
+$FailureDb  = "lab03_failure_db"
+$ContractDb = "lab03_contract_db"
+```
+
+The [tests](../../README.md#9-run-the-automated-tests) and the [verifier](../../README.md#10-verify-the-database-state) also need `lab03_db` at V6 with nine customers, which is the result of [Path B in the README](../../README.md#5-path-b--full-compatibility-experiment). They pass only when all three databases are in their final state.
+
+### Check before you start
+
+In both modes, confirm that the target databases do not exist yet:
+
+```powershell
+Invoke-LabSql postgres "SELECT datname FROM pg_database WHERE datname IN ('$FailureDb', '$ContractDb');"
+```
+
+Expected: `(0 rows)`. **If a database is listed, stop.** `createdb` would fail, but PowerShell would continue with the next commands and run them against the existing database. In Mode A, [remove the old replay](#cleanup-after-an-isolated-replay) first. In Mode B, the environment is not fresh; use Mode A instead.
+
+### Checks used in every experiment
 
 Every `migrate` command below has a target version. Without one, Flyway would apply all migrations up to V9.
 
-The history check is the same in every experiment:
+The history check is the same in every experiment. For Experiment 4, use `$ContractDb`:
 
 ```powershell
 Invoke-LabSql $FailureDb "SELECT installed_rank, version, description, success FROM flyway_schema_history ORDER BY installed_rank;"
@@ -531,6 +569,26 @@ Expected: V6 is applied and all five customers remain, without `full_name`.
 ### Lesson
 
 Before a contract migration, find what still uses the old structure, both inside and outside the database. Retire it explicitly, and do not use `CASCADE` as a shortcut.
+
+## Cleanup After an Isolated Replay
+
+This section is for Mode A. The replay databases can be dropped on their own; the container, the shared volume and the other databases stay in place.
+
+> **Warning:** `dropdb` permanently deletes the named database. The names below are written out in full, instead of using `$FailureDb` and `$ContractDb`, so that a terminal still set to Mode B cannot delete the lab databases.
+
+```powershell
+docker exec db-cicd-lab03-postgres dropdb -U lab03_user --if-exists lab03_failure_replay
+docker exec db-cicd-lab03-postgres dropdb -U lab03_user --if-exists lab03_contract_replay
+```
+
+The temporary migrations from Experiment 1 can be removed in either mode, once that experiment is finished:
+
+```powershell
+$FaultDir = Join-Path $env:TEMP "lab03-v7-fault"
+if (Test-Path $FaultDir) { Remove-Item -Recurse $FaultDir }
+```
+
+Do not use `docker compose down -v` for cleanup. It deletes the shared `lab03_pgdata` volume and every database in it, including the recorded ones.
 
 ## Combined Findings
 
