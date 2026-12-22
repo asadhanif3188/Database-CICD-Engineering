@@ -4,8 +4,8 @@ This lab puts a PostgreSQL schema under version control with Flyway, breaks the 
 
 **Status:** complete. The lab was run on 2026-12-22. Results are recorded in two reports:
 
-- [Failure analysis](../../docs/failure-reports/lab-01-failure-analysis.md): checksum mismatch, invalid SQL and container recreation
-- [Legacy database adoption](../../docs/failure-reports/lab-01-legacy-database-adoption.md): baselining an existing database
+- [Failure analysis](docs/failure-reports/lab-01-failure-analysis.md): checksum mismatch, invalid SQL and container recreation
+- [Legacy database adoption](docs/failure-reports/lab-01-legacy-database-adoption.md): baselining an existing database
 
 A [follow-up verification](#follow-up-verification) on the same day closed the evidence gaps in the adoption exercise.
 
@@ -171,7 +171,7 @@ The repeated version numbers do not conflict. Each Flyway service sees one direc
 
 ## Evidence of Achievement
 
-The sources are the [failure analysis](../../docs/failure-reports/lab-01-failure-analysis.md) (**FA**), the [legacy adoption report](../../docs/failure-reports/lab-01-legacy-database-adoption.md) (**LA**) and the [follow-up verification](#follow-up-verification) below (**FV**).
+The sources are the [failure analysis](docs/failure-reports/lab-01-failure-analysis.md) (**FA**), the [legacy adoption report](docs/failure-reports/lab-01-legacy-database-adoption.md) (**LA**) and the [follow-up verification](#follow-up-verification) below (**FV**).
 
 | # | Engineering capability | Evidence | Verification method | Result |
 |---|---|---|---|---|
@@ -213,7 +213,7 @@ Tests 1–4 close the schema, baseline and isolation gaps listed in the adoption
 
 ## Failure Injection and Recovery
 
-Two faults were injected, and one infrastructure event was tested under controlled conditions. The [failure analysis](../../docs/failure-reports/lab-01-failure-analysis.md) has the full details.
+Two faults were injected, and one infrastructure event was tested under controlled conditions. The [failure analysis](docs/failure-reports/lab-01-failure-analysis.md) has the full details.
 
 | | Checksum mismatch | Invalid SQL | Container recreation |
 |---|---|---|---|
@@ -226,7 +226,7 @@ Two faults were injected, and one infrastructure event was tested under controll
 
 `flyway repair` was not used in either fault. For the checksum mismatch, it would have accepted the unwanted edit into the history without changing the schema. For the invalid SQL, there was no failed entry to repair.
 
-The original adoption exercise tested only the successful path. The follow-up then confirmed two scenarios from its [risk analysis](../../docs/failure-reports/lab-01-legacy-database-adoption.md#7-failure-scenarios-and-risks): a baseline version that is too high and one that is too low.
+The original adoption exercise tested only the successful path. The follow-up then confirmed two scenarios from its [risk analysis](docs/failure-reports/lab-01-legacy-database-adoption.md#7-failure-scenarios-and-risks): a baseline version that is too high and one that is too low.
 
 ## Engineering Lessons
 
@@ -294,7 +294,7 @@ docker compose exec db psql -U app -d appdb -c "SELECT installed_rank, version, 
 
 ### 4. Create, baseline and migrate the legacy database
 
-First create `legacy_appdb` and its V5-equivalent schema with the SQL in [section 9 of the adoption report](../../docs/failure-reports/lab-01-legacy-database-adoption.md#9-reproducibility), step 3. Then run:
+First create `legacy_appdb` and its V5-equivalent schema with the SQL in [section 9 of the adoption report](docs/failure-reports/lab-01-legacy-database-adoption.md#9-reproducibility), step 3. Then run:
 
 ```powershell
 docker compose run --rm flyway-legacy baseline -baselineVersion=5
@@ -345,7 +345,7 @@ docker compose run --rm flyway validate   # expected to pass
 
 The local checksum will differ from the recorded one unless the edit is identical.
 
-The invalid SQL test needs a database where V7 is still pending. See [Failure 02](../../docs/failure-reports/lab-01-failure-analysis.md#failure-02-invalid-sql-migration).
+The invalid SQL test needs a database where V7 is still pending. See [Failure 02](docs/failure-reports/lab-01-failure-analysis.md#failure-02-invalid-sql-migration).
 
 ### 7. Test persistence
 
