@@ -1,0 +1,17 @@
+# Environment variables and secrets
+.env
+.env.*
+
+# Keep the example configuration version-controlled
+!.env.example
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# IDE and editor files
+.vscode/
+.idea/
