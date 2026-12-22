@@ -40,5 +40,21 @@ services:
     volumes:
       - ./database/migrations:/flyway/sql:ro
 
+  flyway-legacy:
+    image: flyway/flyway:11
+
+    depends_on:
+      db:
+        condition: service_healthy
+
+    environment:
+      FLYWAY_URL: jdbc:postgresql://db:5432/legacy_appdb
+      FLYWAY_USER: ${POSTGRES_USER}
+      FLYWAY_PASSWORD: ${DB_PASSWORD}
+      FLYWAY_LOCATIONS: filesystem:/flyway/sql
+
+    volumes:
+      - ./database/legacy-migrations:/flyway/sql:ro
+      
 volumes:
   pgdata:
