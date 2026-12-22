@@ -309,7 +309,7 @@ V8 leaves the case-sensitive unique constraint from V1 in place. The new index i
 
 ## Application Compatibility Matrix
 
-The three application versions differ in the columns they use:
+The matrix is a model, not the result of running real applications. It defines three application versions by the columns they use:
 
 - **Old:** reads and writes `full_name` only.
 - **Bridge:** reads and writes both representations.
@@ -335,9 +335,9 @@ The three application versions differ in the columns they use:
 | Transition | V5 | Allow writers that ignore `full_name` | Old and bridge instances retired |
 | Contract | V6 | Remove the old column | — |
 
-At V4, only the bridge application can write. That makes V4 safe only as a coordinated step: old instances must already be gone, and new instances must not have started.
+Under the defined compatibility model, only the bridge application is compatible with V4. In a real deployment, V4 would therefore be a coordinated step: old instances would have to be retired first, and new instances could not start until V5.
 
-The simulations covered an old and a bridge write after V3, a new write after V5 and a new write after V6. The other cells are derived from the constraints in each schema version.
+The simulations covered an old and a bridge write after V3, a new write after V5 and a new write after V6. The other cells are derived from the constraints in each schema version. No rolling, blue/green or concurrent deployment was tested.
 
 ## Evidence of Achievement
 
@@ -474,7 +474,7 @@ A basic tutorial renames a column in one statement and stops when the command su
 
 Run these PowerShell commands from the repository root. They are reproduction commands, not a transcript of the original session. You need Docker with Compose and Python 3.12. Port 5432 must be free: Labs 01 and 02 publish the same port, so stop their containers first.
 
-> **Already have the completed databases?** Steps 3 and 5 build them from nothing. Do not repeat step 3 on a completed `lab03_db`. Go to [step 6](#6-run-the-automated-tests) to check the existing state.
+> **Already have the completed databases?** Steps 3–5 and 8 build them from nothing. Do not repeat Path A or Path B on a completed `lab03_db`, and do not reset it. Go to [step 9](#9-run-the-automated-tests) to check the existing state.
 
 Set these once per terminal:
 
@@ -548,11 +548,30 @@ python -m venv "$LabPath\.venv"
 python -m pip install -r "$LabPath\requirements.txt"
 ```
 
-### 3. Migrate the main database
+### 3. Choose how to build the main database
 
 > **Important:** Always pass a target of 6 or lower for `lab03_db`. The migration directory now also contains V7–V9, so `migrate` without a target would apply them to the main database, and the tests and verifier would then fail.
 
-If you only need the V6 schema, this single command is enough:
+There are two ways to build `lab03_db`. They are **alternatives**: choose one, and do not run one after the other on the same database.
+
+| | Path A — Direct migration | Path B — Full compatibility experiment |
+|---|---|---|
+| **Use it to** | Check the final schema quickly | Repeat Exercises 1–6 |
+| **Starting point** | Fresh `lab03_db` | Fresh `lab03_db` |
+| **Migrations** | V1–V6 in one run | V1–V6 in stages, with application writes between them |
+| **Expected result** | V6, five customers | V6, nine customers |
+| **Tests and verifier** | Fail, because they expect nine customers | Pass for `lab03_db` |
+
+A database is fresh if it has no tables. This is the case after the first start in step 1. To check:
+
+```powershell
+docker exec db-cicd-lab03-postgres `
+    psql -X -U lab03_user -d lab03_db -c "\dt"
+```
+
+Expected: `Did not find any relations.` If tables are listed, neither path can start from this database. See [step 6](#6-reset-only-lab03_db).
+
+### 4. Path A — Direct migration
 
 ```powershell
 docker compose `
@@ -561,7 +580,11 @@ docker compose `
     run --rm flyway migrate "-target=6"
 ```
 
-It produces five customers. To repeat the compatibility experiments and reach the nine customers that the tests expect, run the following sequence on a **new** `lab03_db` instead. The names and emails are those stored in the lab database; the statements are reconstructed from the recorded experiments.
+Expected: V6 and five customers. Stop here. Path B cannot continue from this state, because `full_name` has already been dropped.
+
+### 5. Path B — Full compatibility experiment
+
+Path B **must** start with a fresh `lab03_db`. If you have already followed Path A, [reset the database](#6-reset-only-lab03_db) first. Run the blocks below once, in order. The names and emails are those stored in the lab database; the statements are reconstructed from the recorded experiments.
 
 Expand and backfill, then write as the old and the bridge application:
 
@@ -618,11 +641,46 @@ Contract, and write once more:
 Invoke-LabFlyway lab03_db migrate "-target=6"
 
 Invoke-LabSql lab03_db "INSERT INTO customers (first_name, last_name, email) VALUES ('Ayesha', 'Malik', 'ayesha.malik@example.test');"
+
+Invoke-LabSql lab03_db "SELECT COUNT(*) FROM customers;"
 ```
 
-### 4. Target another database or version
+Expected: V6 and nine customers.
 
-Without the helper function, the full form of a targeted command is:
+### 6. Reset only `lab03_db`
+
+Use this only to start again with a fresh `lab03_db`, for example to follow Path B after Path A.
+
+> **Warning — destructive:** This permanently deletes the `lab03_db` database: every customer, the schema and its Flyway history. If it holds the completed lab results, the recorded compatibility evidence is lost with it. There is no undo.
+
+First check what would be deleted:
+
+```powershell
+Invoke-LabSql lab03_db "SELECT customer_id, email, created_at FROM customers ORDER BY customer_id;"
+```
+
+Five customers are the result of Path A. **Nine customers are the completed lab state; do not continue unless you intend to discard it.**
+
+The next command asks you to type the database name before it deletes anything:
+
+```powershell
+if ((Read-Host "Type lab03_db to permanently delete that database") -ceq "lab03_db") {
+    docker exec db-cicd-lab03-postgres dropdb -U lab03_user lab03_db
+    if ($LASTEXITCODE -eq 0) {
+        docker exec db-cicd-lab03-postgres createdb -U lab03_user lab03_db
+    }
+} else {
+    Write-Host "Nothing was deleted."
+}
+```
+
+The container, the `lab03_pgdata` volume, `lab03_failure_db` and `lab03_contract_db` are not touched. If another session is connected to `lab03_db`, `dropdb` fails and deletes nothing; close that session and try again.
+
+Flyway stores its history inside each database, so the new `lab03_db` has none. The next `migrate` starts again at V1. Confirm that the database is fresh with the check in [step 3](#3-choose-how-to-build-the-main-database), then follow Path B.
+
+### 7. Target another database or version
+
+Without the helper function, the full form of a targeted command is shown below. The database must already exist; [step 8](#8-reproduce-the-failure-experiments) covers creating it.
 
 ```powershell
 docker compose `
@@ -635,19 +693,19 @@ docker compose `
 
 `migrate` validates the applied migrations before it runs. A separate `flyway validate` reports pending migrations as an error by default, so on `lab03_db` and `lab03_contract_db` it is expected to complain about V7–V9.
 
-### 5. Reproduce the failure experiments
+### 8. Reproduce the failure experiments
 
 Follow the [failure report](./docs/failure-reports/lab-03-migration-failure-experiments.md#reproduction-setup). By default, its commands use separate replay databases, so the recorded ones are not changed. On a new environment, set its database names to `lab03_failure_db` and `lab03_contract_db`, which the tests and the verifier require.
 
-### 6. Run the automated tests
+### 9. Run the automated tests
 
 ```powershell
 & "$LabPath\scripts\run-tests.ps1"
 ```
 
-Expected: 10 tests pass. All three databases must be in their final state.
+Expected: 10 tests pass. All three databases must be in their final state, so `lab03_db` must have been built with Path B.
 
-### 7. Verify the database state
+### 10. Verify the database state
 
 ```powershell
 & "$LabPath\scripts\verify-database.ps1"
@@ -655,7 +713,7 @@ Expected: 10 tests pass. All three databases must be in their final state.
 
 Expected: 12 `[PASS]` lines, then `All Lab 03 database verification checks passed.`
 
-### 8. Inspect the Flyway history
+### 11. Inspect the Flyway history
 
 ```powershell
 foreach ($Database in "lab03_db", "lab03_failure_db", "lab03_contract_db") {
@@ -665,16 +723,7 @@ foreach ($Database in "lab03_db", "lab03_failure_db", "lab03_contract_db") {
 }
 ```
 
-### Deleting the lab data
-
-> **Warning — destructive:** The following command deletes the `lab03_pgdata` volume and with it **all three databases**, including the results of the manual experiments. It is not part of normal use and is not needed to run the tests or the verifier.
-
-```powershell
-docker compose `
-    --env-file "$LabPath\.env" `
-    -f "$LabPath\docker-compose.yml" `
-    down -v
-```
+> **Warning:** `docker compose down -v` also deletes the `lab03_pgdata` volume, including all three databases and the results of the manual experiments. It is not needed for any step above. To start again with only `lab03_db`, use [step 6](#6-reset-only-lab03_db).
 
 ## Scope and Limitations
 
