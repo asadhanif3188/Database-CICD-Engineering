@@ -7,6 +7,8 @@ This lab puts a PostgreSQL schema under version control with Flyway, breaks the 
 - [Failure analysis](../../docs/failure-reports/lab-01-failure-analysis.md): checksum mismatch, invalid SQL and container recreation
 - [Legacy database adoption](../../docs/failure-reports/lab-01-legacy-database-adoption.md): baselining an existing database
 
+A [follow-up verification](#follow-up-verification) on the same day closed the evidence gaps in the adoption exercise.
+
 **Contents:** [Overview](#lab-overview) · [Objectives](#learning-objectives) · [Architecture](#lab-architecture) · [Exercises](#implementation-and-exercises) · [Migrations](#migration-inventory) · [Evidence](#evidence-of-achievement) · [Failure injection](#failure-injection-and-recovery) · [Lessons](#engineering-lessons) · [Wow factor](#wow-factor--what-makes-this-lab-valuable) · [Reproduction](#commands-and-reproduction) · [Limitations](#scope-and-limitations) · [Summary](#lab-completion-summary)
 
 ## Lab Overview
@@ -21,9 +23,9 @@ Migrations let a CI/CD pipeline treat schema changes like code: they are reviewe
 |---|---|---|
 | PostgreSQL | Database server for both databases | Image `postgres:17-alpine`; 17.12 observed |
 | Flyway | Applies, tracks and validates migrations | Image `flyway/flyway:11`; OSS 11.20.3 observed |
-| Docker Compose | Runs PostgreSQL and the Flyway commands | Not recorded |
+| Docker Compose | Runs PostgreSQL and the Flyway commands | Docker 29.8.1; Compose 5.5.1 observed |
 | SQL migrations | Define each schema change | V1–V7 |
-| Git and GitHub | Version, review and restore migration files | Not recorded |
+| Git and GitHub | Version, review and restore migration files | Git 2.45.1 observed |
 
 The image tags are not pinned to a patch release, so a later run may use newer versions.
 
@@ -85,7 +87,7 @@ The separation is logical. Both databases share one server, one volume and one d
 
 ### Exercise 1 — Initial schema creation
 
-V1 creates `users`, with an identity primary key and a unique email. V2 creates `orders`, with a foreign key to `users` and a check that `total_amount` is not negative. The order matters: V2 fails if `users` does not exist.
+V1 creates `users`, with an identity primary key and a unique email. V2 creates `orders`, with a foreign key to `users` and a check that `total_amount` is not negative. The order matters: without V1, V2 fails with SQLSTATE `42P01` because `users` does not exist.
 
 ### Exercise 2 — Incremental schema evolution
 
@@ -125,7 +127,9 @@ Editing V7 did not break the immutability rule, because it had never been applie
 
 Exercise 4 demonstrated the first gap: the validation step that runs before a migration passed for all seven files, and V7 then failed on a syntax error.
 
-Run on its own, `validate` also reports pending migrations as an error by default, so use it after `migrate`. This is documented Flyway behavior and was not part of the recorded tests.
+The follow-up demonstrated the last one: after an index from V5 was dropped by hand, `validate` still passed.
+
+Run on its own, `validate` also reports pending migrations as an error by default, so use it after `migrate`. This was confirmed with an unapplied V8 test file.
 
 ### Exercise 6 — PostgreSQL container persistence
 
@@ -139,12 +143,11 @@ This shows **persistence**, not recovery. A volume does not protect against a dr
 
 `flyway baseline -baselineVersion=5` created the history table and recorded version 5 as the starting point. `flyway migrate` then applied only V6 and V7.
 
-V1–V5 were not replayed, for two reasons:
+V1–V5 were not replayed because the baseline tells Flyway to ignore versions up to and including 5. The legacy directory also omits those files, so the original run could not show which of the two was responsible.
 
-- The baseline tells Flyway to ignore versions up to and including 5.
-- The legacy directory does not contain those files.
+The follow-up settled this by baselining a second copy against the canonical directory, with V1–V5 visible. Flyway reported V1–V4 as `Below Baseline` and V5 as `Ignored (Baseline)`, and applied only V6 and V7. The baseline alone is sufficient.
 
-Replaying them would have tried to create tables that already existed. Because both conditions applied, the lab did not test the baseline's effect on its own.
+Replaying V1 on the same schema failed with SQLSTATE `42P07`, because `users` already existed. Without any baseline, Flyway refused to migrate the non-empty schema.
 
 ## Migration Inventory
 
@@ -168,7 +171,7 @@ The repeated version numbers do not conflict. Each Flyway service sees one direc
 
 ## Evidence of Achievement
 
-The sources are the [failure analysis](../../docs/failure-reports/lab-01-failure-analysis.md) (**FA**) and the [legacy adoption report](../../docs/failure-reports/lab-01-legacy-database-adoption.md) (**LA**).
+The sources are the [failure analysis](../../docs/failure-reports/lab-01-failure-analysis.md) (**FA**), the [legacy adoption report](../../docs/failure-reports/lab-01-legacy-database-adoption.md) (**LA**) and the [follow-up verification](#follow-up-verification) below (**FV**).
 
 | # | Engineering capability | Evidence | Verification method | Result |
 |---|---|---|---|---|
@@ -184,16 +187,29 @@ The sources are the [failure analysis](../../docs/failure-reports/lab-01-failure
 | 10 | Apply V6 and V7 to `legacy_appdb` | 2 migrations applied, now at version 7 (LA §5) | `flyway migrate`, then `info` | Verified |
 | 11 | Widen `full_name` in `legacy_appdb` | Length is 200 (LA §6) | `information_schema.columns` | Verified |
 | 12 | Create `categories` in `legacy_appdb` | Table exists (LA §6) | `to_regclass` | Verified |
-| 13 | Preserve existing legacy data | Three sample rows unchanged (LA §6) | `SELECT *` before and after | Verified for the sample rows |
-| 14 | Keep `appdb` isolated | No baseline row; every entry predates the legacy work (LA §6) | `flyway info` | **Partly verified:** history only |
+| 13 | Preserve existing legacy data | Three sample rows unchanged (LA §6); 3,004 rows unchanged in a rerun (FV 3) | `SELECT *` and data dumps, before and after | Verified |
+| 14 | Keep `appdb` isolated | No baseline row; every entry predates the legacy work (LA §6). Schema, data and history unchanged in a rerun (FV 4) | `flyway info`; full dumps before and after | Verified |
+| 15 | Match the legacy schema to V5 | No differences from a database migrated to V5 (FV 1) | Schema dump comparison | Verified |
+| 16 | Skip V1–V5 through the baseline alone | Only V6 and V7 applied with V1–V5 visible (FV 2) | `flyway info`, then `migrate` | Verified |
 
-**Not verified:**
+### Follow-up verification
 
-- `appdb` table contents were not compared before and after the legacy exercise (row 14).
-- The hand-built legacy schema was compared with V1–V5 by reading the DDL, not by a catalog comparison.
-- The baseline was not tested with V1–V5 visible to Flyway.
+These tests were run on 2026-12-22, after both reports were written. They used the same Compose services, image tags and tool versions in a disposable project with its own volume. The legacy schema was created from the DDL in the adoption report. The lab databases were only read, for test 5.
 
-The reports quote the relevant outputs. Complete terminal logs are not stored in the repository.
+| FV | Question | Test | Result |
+|---|---|---|---|
+| 1 | Does the hand-built schema match V5? | Compared its schema dump with a database migrated using `-target=5` | Identical |
+| 2 | Does the baseline skip V1–V5 when they are visible? | Baselined at 5 and migrated from `database/migrations/` | Only V6 and V7 applied |
+| 3 | Is existing data preserved? | Compared data dumps of 3,004 rows across three tables, before and after adoption | Identical |
+| 4 | Does adoption affect `appdb`? | Compared full dumps of `appdb`, including its history, before and after adoption | Identical |
+| 5 | Do the two lab databases now have the same schema? | Compared schema dumps of the real `appdb` and `legacy_appdb`, without the history tables | Identical |
+| 6 | What if the baseline is too high? | Baselined the V5 schema at 6 | V6 skipped without an error; `full_name` stayed at 150 and `validate` passed |
+| 7 | What if the baseline is too low? | Baselined the V5 schema at 4 | V5 failed with `42P07`: index already exists |
+| 8 | Does a failed migration leave anything behind? | Compared schema dumps before and after a V7 with invalid SQL, then checked the history | Identical; history still ended at V6 |
+| 9 | Does all of `appdb` survive container recreation? | Compared full dumps before `docker compose down` and after `up` | Identical |
+| 10 | Does `validate` detect a missing file? | Removed V3 from a copy of the migration directory | Failed: version 3 not resolved locally |
+
+Tests 1–4 close the schema, baseline and isolation gaps listed in the adoption report. Its other limitations, such as backup, restore and concurrent load, remain outside [this lab's scope](#scope-and-limitations). The report still describes the evidence available when it was written. This section and the reports quote or summarize the relevant results; complete terminal logs are not stored in the repository.
 
 ## Failure Injection and Recovery
 
@@ -210,7 +226,7 @@ Two faults were injected, and one infrastructure event was tested under controll
 
 `flyway repair` was not used in either fault. For the checksum mismatch, it would have accepted the unwanted edit into the history without changing the schema. For the invalid SQL, there was no failed entry to repair.
 
-The legacy adoption exercise tested only the successful path. Its [risk analysis](../../docs/failure-reports/lab-01-legacy-database-adoption.md#7-failure-scenarios-and-risks) is analytical.
+The original adoption exercise tested only the successful path. The follow-up then confirmed two scenarios from its [risk analysis](../../docs/failure-reports/lab-01-legacy-database-adoption.md#7-failure-scenarios-and-risks): a baseline version that is too high and one that is too low.
 
 ## Engineering Lessons
 
@@ -220,7 +236,7 @@ The legacy adoption exercise tested only the successful path. Its [risk analysis
 - **Test failures on the real database engine.** The clean rollback relied on PostgreSQL's transactional DDL. Other engines behave differently, and some PostgreSQL statements, such as `CREATE INDEX CONCURRENTLY`, cannot run in a transaction.
 - **A persistent volume is not a backup.** It survives container replacement, but it also keeps every mistake made in the database.
 - **Baselining is mostly verification.** The command takes seconds and does not inspect the schema. The work is in proving which version the schema represents.
-- **The baseline version must match the real schema.** If it is too high, needed changes are skipped silently. If it is too low, Flyway tries to repeat changes that already exist.
+- **The baseline version must match the real schema.** If it is too high, needed changes are skipped silently. If it is too low, Flyway tries to repeat changes that already exist. The follow-up reproduced both.
 - **Isolate each migration target.** A dedicated service for each database removes the need to override a connection URL by hand. Real environments should also have separate credentials, which this lab does not.
 
 ## Wow Factor — What Makes This Lab Valuable?
@@ -229,19 +245,19 @@ A basic Flyway tutorial usually ends when `migrate` succeeds. This lab continues
 
 **1. Failure-first engineering.** A checksum mismatch and invalid SQL were introduced deliberately. After the SQL failure, the rollback was confirmed by querying the database, not by trusting Flyway's message.
 
-**2. Real database adoption.** Many teams introduce migration tooling after the database already exists. The lab took a populated, unmanaged database from no history to version 7 without replaying V1–V5 or changing its sample rows. The database was a small, purpose-built stand-in, but the adoption steps are the real ones.
+**2. Real database adoption.** Many teams introduce migration tooling after the database already exists. The lab took a populated, unmanaged database from no history to version 7 without replaying V1–V5 or changing its data. The database was a small, purpose-built stand-in, but the adoption steps are the real ones.
 
 **3. Migration integrity.** The lab shows that an applied migration is a versioned artifact with an integrity check. Git holds the original file, and Flyway detects when the working copy no longer matches it.
 
-**4. Operational isolation.** Two services target two databases from separate directories, while `database/migrations/` remains the canonical sequence. The adoption left no trace in the `appdb` history.
+**4. Operational isolation.** Two services target two databases from separate directories, while `database/migrations/` remains the canonical sequence. A full before-and-after comparison showed that adoption changed nothing in `appdb`.
 
-**5. Evidence-driven engineering.** Claims link to recorded checksums, error codes, query results and history entries. Where the evidence is incomplete, this README and the reports say so.
+**5. Evidence-driven engineering.** Claims link to recorded checksums, error codes, query results and history entries. Evidence gaps from the first run were stated openly, then tested and closed.
 
 | This lab proves | This lab does not prove |
 |---|---|
 | Edited migrations are detected | Migrations are tested automatically before merge |
 | A failed transactional migration leaves no partial schema | Every type of migration can be rolled back |
-| An existing database can be adopted at a declared version | The declared version always matches the schema |
+| The hand-built database matched V5 and was adopted at that version | Flyway will catch a wrong baseline version: a baseline set too high passed `validate` |
 | Data survives container replacement | Data can be recovered after loss |
 
 **Value to a database or platform team:** the lab provides a small, reproducible reference for how schema changes are controlled, how they fail and how an unmanaged database can be adopted, with the limits of each result stated.
@@ -303,6 +319,19 @@ foreach ($database in "appdb", "legacy_appdb") {
 
 Expected for both databases: version 7, a length of 200 and an existing `categories` table.
 
+To compare the complete schemas, without the Flyway history tables:
+
+```powershell
+$schemas = foreach ($database in "appdb", "legacy_appdb") {
+    , (docker compose exec -T db pg_dump -U app --schema-only -T flyway_schema_history $database |
+        Where-Object { $_ -notmatch '^\\(un)?restrict' })
+}
+"Lines: $($schemas[0].Count) and $($schemas[1].Count)"
+Compare-Object $schemas[0] $schemas[1]
+```
+
+Expected: two equal, non-zero line counts and no differences listed.
+
 ### 6. Reproduce the checksum mismatch
 
 Start with no uncommitted changes to V1, because the last step discards them.
@@ -336,7 +365,7 @@ This is a local learning environment, not a production design. The following top
 - Deployment orchestration across several environments
 - Production-grade rollback strategies
 - Backup, restore and point-in-time recovery
-- Migration performance and locking on large tables
+- Migration performance and locking on large tables or under concurrent load
 - Automated schema drift detection
 - Ephemeral database branches
 
@@ -349,7 +378,10 @@ This is a local learning environment, not a production design. The following top
 - [x] Confirmed that data and history survive container recreation
 - [x] Baselined an existing database at V5 without replaying V1–V5
 - [x] Applied V6 and V7 to `legacy_appdb` and verified the resulting schema
-- [x] Confirmed that the legacy sample rows were unchanged
-- [x] Confirmed that the `appdb` migration history was unaffected
+- [x] Confirmed that existing legacy data was unchanged
+- [x] Confirmed that adoption leaves the `appdb` schema, data and history unchanged
+- [x] Confirmed that the hand-built legacy schema matches V5
+- [x] Confirmed that the baseline alone skips V1–V5
+- [x] Tested baseline versions that are too high and too low
 
 **Next: Lab 02 — Database Migration Testing.** This lab showed that a migration can pass validation and still fail when it runs. Here, that failure was found by hand. Lab 02 addresses the next question: how to test migrations against a real database before they reach a shared environment.
