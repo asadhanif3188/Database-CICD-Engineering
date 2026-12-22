@@ -95,10 +95,16 @@ Expected: `(0 rows)`. **If a database is listed, stop.** `createdb` would fail, 
 
 Every `migrate` command below has a target version. Without one, Flyway would apply all migrations up to V9.
 
-The history check is the same in every experiment. For Experiment 4, use `$ContractDb`:
+The history check for Experiments 1–3 is:
 
 ```powershell
 Invoke-LabSql $FailureDb "SELECT installed_rank, version, description, success FROM flyway_schema_history ORDER BY installed_rank;"
+```
+
+Experiment 4 uses the other database:
+
+```powershell
+Invoke-LabSql $ContractDb "SELECT installed_rank, version, description, success FROM flyway_schema_history ORDER BY installed_rank;"
 ```
 
 ## Experiment 1 — Atomic DDL Rollback (V7)
@@ -186,9 +192,16 @@ docker exec db-cicd-lab03-postgres createdb -U lab03_user $FailureDb
 Invoke-LabFlyway $FailureDb migrate "-target=6"
 
 $FaultDir = Join-Path $env:TEMP "lab03-v7-fault"
+
+if (Test-Path $FaultDir) {
+    Remove-Item -Recurse -Force $FaultDir
+}
+
 New-Item -ItemType Directory -Force $FaultDir | Out-Null
 Copy-Item "$LabPath\migrations\*.sql" $FaultDir
-Add-Content "$FaultDir\V7__add_customer_account_status.sql" "`nTHIS IS INTENTIONALLY INVALID SQL;"
+
+Add-Content "$FaultDir\V7__add_customer_account_status.sql" `
+    "`nTHIS IS INTENTIONALLY INVALID SQL;"
 
 docker compose `
     --env-file "$LabPath\.env" `
