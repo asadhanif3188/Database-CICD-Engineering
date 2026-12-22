@@ -83,13 +83,40 @@ The [tests](../../README.md#9-run-the-automated-tests) and the [verifier](../../
 
 ### Check before you start
 
-In both modes, confirm that the target databases do not exist yet:
+In both modes, the target databases must not exist yet. If one did, `createdb` would fail, but PowerShell would continue with the next commands and run them against the existing database. Run this check after setting the names and before every replay:
 
 ```powershell
-Invoke-LabSql postgres "SELECT datname FROM pg_database WHERE datname IN ('$FailureDb', '$ContractDb');"
+& {
+    $ErrorActionPreference = "Stop"
+
+    if (-not $FailureDb -or -not $ContractDb) {
+        throw "Preflight failed. Set `$FailureDb and `$ContractDb first."
+    }
+
+    $QueryOutput = @(Invoke-LabSql postgres "SELECT datname FROM pg_database WHERE datname IN ('$FailureDb', '$ContractDb');")
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Preflight failed. The database query did not succeed, so nothing was confirmed."
+    }
+
+    $ExistingDatabases = @($QueryOutput | Where-Object { $_.Trim() -in $FailureDb, $ContractDb })
+
+    if ($ExistingDatabases.Count -gt 0) {
+        Write-Host "The following target databases already exist:" -ForegroundColor Red
+        $ExistingDatabases | ForEach-Object { Write-Host " - $($_.Trim())" -ForegroundColor Red }
+
+        throw "Preflight failed. Do not run this reproduction against existing databases. Use Mode A with unused replay database names, or deliberately prepare a fresh Mode B environment."
+    }
+
+    Write-Host "Preflight passed: neither target database exists." -ForegroundColor Green
+}
 ```
 
-Expected: `(0 rows)`. **If a database is listed, stop.** `createdb` would fail, but PowerShell would continue with the next commands and run them against the existing database. In Mode A, [remove the old replay](#cleanup-after-an-isolated-replay) first. In Mode B, the environment is not fresh; use Mode A instead.
+Continue only after `Preflight passed`. The check also fails if the query itself fails, for example because the container is not running.
+
+> **Warning:** The error stops a script that contains this block. In an interactive terminal it stops only this block, so do not paste the experiment commands after a failure, or together with the check.
+
+If the check finds a database in Mode A, [remove the old replay](#cleanup-after-an-isolated-replay) first. In Mode B, the environment is not fresh; use Mode A instead.
 
 ### Checks used in every experiment
 
