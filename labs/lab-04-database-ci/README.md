@@ -2,7 +2,7 @@
 
 This lab turns the migration checks from the earlier labs into a CI pipeline. Every run builds a new PostgreSQL database, applies nine Flyway migrations, validates them and tests the result. The same sequence can be run locally with one PowerShell command. Two failures were then injected in a separate environment to see what the checks detect.
 
-**Status:** the local implementation and the failure experiments are complete. **Remote CI is pending:** no successful GitHub Actions run has been confirmed yet.
+**Status:** complete. The pipeline passed locally and in GitHub Actions, in run [51313065286](https://github.com/asadhanif3188/Database-CICD-Engineering/actions/runs/51313065286) for [pull request #1](https://github.com/asadhanif3188/Database-CICD-Engineering/pull/1). The failure experiments were run locally.
 
 The failure experiments are recorded in one report:
 
@@ -26,15 +26,15 @@ The lab reuses the nine [Lab 03 migrations](../lab-03-atomic-granular-changesets
 
 | Technology | Role in this lab | Version |
 |---|---|---|
-| PostgreSQL | Temporary database for each run | Pinned by digest; 17.12 observed locally |
-| Flyway | Applies and validates the migrations | Pinned by digest; OSS 11.20.3 observed locally |
+| PostgreSQL | Temporary database for each run | Pinned by digest; 17.12 observed locally and in CI |
+| Flyway | Applies and validates the migrations | Pinned by digest; OSS 11.20.3 observed locally and in CI |
 | Docker Compose | Runs PostgreSQL and the Flyway commands | Docker 29.8.1; Compose 5.5.1 observed locally |
-| Python | Test runtime | 3.12.6 observed locally; workflow requests `3.12` |
-| pytest | Runs the database tests | `>=8.3,<10.0`; 9.2.0 observed locally |
-| Psycopg 3 | PostgreSQL driver used by the tests | `>=3.2,<4.0`; 3.3.10 observed locally |
-| GitHub Actions | Runs the pipeline for pull requests and pushes | `ubuntu-latest`; remote run pending |
+| Python | Test runtime | 3.12.6 observed locally; 3.12.16 in CI |
+| pytest | Runs the database tests | `>=8.3,<10.0`; 9.2.0 observed locally and in CI |
+| Psycopg 3 | PostgreSQL driver used by the tests | `>=3.2,<4.0`; 3.3.10 observed locally and in CI |
+| GitHub Actions | Runs the pipeline for pull requests and pushes | `ubuntu-latest` |
 
-The digests select the same PostgreSQL and Flyway releases everywhere. The Python, pytest and Psycopg versions are resolved when the workflow runs, so they may differ from the local ones.
+The digests select the same PostgreSQL and Flyway releases everywhere. The Python, pytest and Psycopg versions are resolved when the workflow runs, so later runs may use newer ones.
 
 ## Learning Objectives
 
@@ -255,9 +255,9 @@ Test 1 expects exactly nine migrations. Adding V10 will make it fail until the t
 The table separates four kinds of evidence:
 
 - **Observed:** a result seen when the pipeline was run locally.
+- **CI log:** a result confirmed in the log of the GitHub Actions run.
 - **Report:** a result recorded in the [failure report](./docs/failure-reports/lab-04-migration-failure-experiments.md).
 - **Code:** behaviour concluded from reading the implementation, not from a recorded result.
-- **Pending:** not verified yet.
 
 | # | Engineering capability | Evidence | Source | Result |
 |---|---|---|---|---|
@@ -272,8 +272,8 @@ The table separates four kinds of evidence:
 | 9 | Restore a migration exactly | SHA-256 hash matches the original | Report, experiment B | Recovered |
 | 10 | Keep the fixtures faithful | All nine match Lab 03 by SHA-256 | Report | Verified |
 | 11 | Remove the failure environment | Container and network removed | Report | Verified |
-| 12 | Clean up after a failed run | `finally` in the runner; `if: always()` in the workflow | Code; runner also in the follow-up check | Implemented |
-| 13 | Run in GitHub Actions | None | Pending | **Not verified** |
+| 12 | Clean up after a failed run | `finally` in the runner; `if: always()` in the workflow | Code; failed local run in the follow-up check | Verified locally; not tested in CI |
+| 13 | Run in GitHub Actions | Run [51313065286](https://github.com/asadhanif3188/Database-CICD-Engineering/actions/runs/51313065286): nine migrations applied and validated, 8 tests passed, environment removed | CI log | Passed |
 
 The exit codes of the original failure experiments and their exact date were not recorded. The failure report lists all evidence gaps.
 
@@ -289,7 +289,20 @@ The difference in time is therefore connection overhead on this Windows machine,
 
 ## GitHub Actions CI Workflow
 
-> **Remote status: pending.** This section describes how [`database-ci.yml`](../../.github/workflows/database-ci.yml) is configured. No successful run on GitHub has been confirmed.
+> **Remote status: passed.** The first run was triggered by [pull request #1](https://github.com/asadhanif3188/Database-CICD-Engineering/pull/1). Only the pull request trigger has been used so far.
+
+| Item | Result |
+|---|---|
+| Run ID | [51313065286](https://github.com/asadhanif3188/Database-CICD-Engineering/actions/runs/51313065286) |
+| Date | 2026-12-23 |
+| Trigger | `pull_request`, from `feat/lab-04-database-ci` to `main` |
+| Commit | `5fecaa2` |
+| Job | `PostgreSQL Migration Tests`: success |
+| Migrations | Nine applied, nine validated |
+| Tests | 8 passed |
+| Cleanup | Database container and network removed |
+
+The rest of this section describes how [`database-ci.yml`](../../.github/workflows/database-ci.yml) is configured.
 
 ### When it runs
 
@@ -394,14 +407,16 @@ A basic CI example starts a database, runs a migration and reports success when 
 
 **4. Evidence that the checks can fail.** Two faults were injected, detected and recovered, without touching the canonical files.
 
-**5. Stated limits.** The documentation says what was observed, what was read from the code and what is still pending.
+**5. Stated limits.** The documentation says what was observed, what was read from the code and what was not tested.
 
 | This lab proves | This lab does not prove |
 |---|---|
 | Nine migrations build the expected database from nothing | The migrations are safe on large or different data |
-| Eight tests confirmed the final state locally | The workflow succeeds in GitHub Actions |
+| Eight tests confirm the final state, locally and in GitHub Actions | A faulty migration has been stopped in an actual GitHub Actions run |
 | A failed V9 left no partial changes in PostgreSQL | Every operation or database engine rolls back cleanly |
 | Flyway detects an edited migration when it has the original history | This pipeline would detect an edit to a migration deployed elsewhere |
+
+The workflow is configured to fail when a migration is faulty; failure injection and recovery were verified locally.
 
 **Value to a database or platform team:** the lab is a small, readable starting point for a migration pipeline, with its remaining gaps stated.
 
@@ -563,7 +578,8 @@ docker compose -f $FailureCompose down
 
 **CI**
 
-- No GitHub Actions run has been confirmed, and no failure has been injected there.
+- The workflow has passed for a pull request. The push and manual triggers, the cancellation of outdated runs and the cleanup after a failed job have not been tested.
+- No failure has been injected in GitHub Actions.
 - Branch protection and required status checks are not configured by this lab.
 - The Python packages use version ranges without a lock file, and the workflow uses major-version tags for its actions and `ubuntu-latest`. Only the two container images are pinned exactly.
 
@@ -591,8 +607,6 @@ These are not part of the lab: running the failure experiments automatically, te
 
 ## Lab Completion Summary
 
-**Completed locally**
-
 - [x] Pinned the PostgreSQL and Flyway images by digest
 - [x] Created a temporary PostgreSQL database for each run
 - [x] Applied the nine Lab 03 migrations to an empty database
@@ -604,9 +618,6 @@ These are not part of the lab: running the failure experiments automatically, te
 - [x] Detected invalid SQL, confirmed the rollback and retried successfully
 - [x] Detected an edited migration and restored it, confirmed by hash
 - [x] Documented the failure experiments in one report
-
-**Open**
-
-- [ ] Confirm a successful GitHub Actions run
+- [x] Passed the first GitHub Actions run on a pull request
 
 The most important outcome is not that the pipeline runs migrations. It is that each run starts from nothing, checks the database independently of the tool that changed it, and has been shown to detect two kinds of failure.

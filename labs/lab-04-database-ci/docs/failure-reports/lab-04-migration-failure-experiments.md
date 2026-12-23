@@ -435,6 +435,14 @@ Get-ChildItem $SourceDir -Filter "*.sql" | ForEach-Object {
 
 Expected: nine lines that start with `MATCH`.
 
+Then remove the backups that the reproduction created. Do this only after all nine fixtures match, because the backups are the originals used for recovery:
+
+```powershell
+Remove-Item "$LabPath\fixtures\V8__original.sql", "$LabPath\fixtures\V9__original.sql"
+```
+
+Git ignores these two files, so leaving them in place does not affect the repository.
+
 ## Combined Findings
 
 ### Results
@@ -496,4 +504,4 @@ The pipeline starts with an empty database and applies the current files. Its `v
 - [Lab 04 CI Compose file](../../docker-compose.ci.yml)
 - [Lab 04 fixture preparation script](../../scripts/prepare-failure-fixtures.ps1)
 - [Lab 04 test suite](../../tests/test_migrations.py)
-- Lab 04 README: pending; it does not exist yet
+- [Lab 04 README](../../README.md)
