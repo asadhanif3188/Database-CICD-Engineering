@@ -1,0 +1,35 @@
+﻿services:
+  db:
+    image: postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-lab04_ci_db}
+      POSTGRES_USER: ${POSTGRES_USER:-lab04_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD environment variable}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: "no"
+
+  flyway:
+    image: flyway/flyway@sha256:782c5c207ffb5ac6336139fda4f4295bd9991ef63ad36919406d4268740069bb
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      FLYWAY_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-lab04_ci_db}
+      FLYWAY_USER: ${POSTGRES_USER:-lab04_user}
+      FLYWAY_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD environment variable}
+      FLYWAY_LOCATIONS: filesystem:/flyway/sql
+    volumes:
+      - ../lab-03-atomic-granular-changesets/migrations:/flyway/sql:ro
+    command: ["migrate"]
+    restart: "no"
+

@@ -1,0 +1,20 @@
+# Local environment variables and secrets
+.env
+
+# Python virtual environments
+.venv/
+venv/
+
+# Python generated files
+__pycache__/
+*.py[cod]
+
+# Pytest cache
+.pytest_cache/
+
+# Coverage reports
+.coverage
+htmlcov/
+
+# Backups created while reproducing the failure experiments
+fixtures/V*__original.sql
