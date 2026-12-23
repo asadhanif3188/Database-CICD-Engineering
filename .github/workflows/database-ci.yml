@@ -1,0 +1,86 @@
+﻿name: Database CI
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'labs/lab-03-atomic-granular-changesets/migrations/**'
+      - 'labs/lab-04-database-ci/**'
+      - '.github/workflows/database-ci.yml'
+
+  push:
+    branches:
+      - main
+    paths:
+      - 'labs/lab-03-atomic-granular-changesets/migrations/**'
+      - 'labs/lab-04-database-ci/**'
+      - '.github/workflows/database-ci.yml'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  database-ci:
+    name: PostgreSQL Migration Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      POSTGRES_DB: lab04_ci_db
+      POSTGRES_USER: lab04_user
+      DB_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-Lab04-CI
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: labs/lab-04-database-ci/requirements.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r labs/lab-04-database-ci/requirements.txt
+
+      - name: Start PostgreSQL
+        run: |
+          docker compose \
+            -f labs/lab-04-database-ci/docker-compose.ci.yml \
+            up -d --wait db
+
+      - name: Apply database migrations
+        run: |
+          docker compose \
+            -f labs/lab-04-database-ci/docker-compose.ci.yml \
+            run --rm flyway migrate
+
+      - name: Validate migration integrity
+        run: |
+          docker compose \
+            -f labs/lab-04-database-ci/docker-compose.ci.yml \
+            run --rm flyway validate
+
+      - name: Run database tests
+        run: |
+          python -m pytest labs/lab-04-database-ci/tests -v
+
+      - name: Cleanup database environment
+        if: always()
+        run: |
+          docker compose \
+            -f labs/lab-04-database-ci/docker-compose.ci.yml \
+            down
+
